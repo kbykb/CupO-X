@@ -3090,6 +3090,24 @@ class _RangeSession {
     _armedHedgeIndex = null;
   }
 
+  /// Ramps piece size up from the first chunk, doubling after each full round of
+  /// parallel workers. Starting every worker on a full-size piece would split
+  /// bandwidth evenly across them and leave the player without contiguous data
+  /// until the whole round finishes (e.g. 8 x 4 MB right after a seek).
+  int _pieceSizeFor(int index) {
+    var size = entry.effectiveFirstChunkSize;
+    if (index == 0) return size;
+    final full = entry.effectiveChunkSize;
+    // Non-VIP pieces are already small and throttled per connection.
+    if (entry.isNonVipBoost) return full;
+    for (var round = index ~/ entry.streamConcurrencyCap;
+        round > 0 && size < full;
+        round--) {
+      size *= 2;
+    }
+    return min(size, full);
+  }
+
   void _pumpWorkers() {
     if (_cancelToken.isCancelled || entry.disposed || _fatalError != null) {
       return;
@@ -3106,9 +3124,7 @@ class _RangeSession {
         !_allScheduled &&
         _nextScheduleIndex < _nextWriteIndex + windowChunks) {
       final idx = _nextScheduleIndex;
-      final pieceSize = idx == 0
-          ? entry.effectiveFirstChunkSize
-          : entry.effectiveChunkSize;
+      final pieceSize = _pieceSizeFor(idx);
       final vStart = _nextScheduleOffset;
       final vEnd = min(vStart + pieceSize - 1, reqEnd);
       final len = vEnd - vStart + 1;
@@ -3138,8 +3154,14 @@ class _RangeSession {
       }
 
       // Enforce stream-wide global concurrency cap so dual Range probes never
-      // double up and trigger upstream 429 storms.
-      if (entry.totalInFlight >= allowedConcurrency) {
+      // double up and trigger upstream 429 storms. A session whose very next
+      // chunk is not even in flight may borrow one extra slot: FFmpeg keeps the
+      // old connection open until the new Range response arrives, so after a
+      // seek the old session would otherwise starve the request replacing it.
+      final slotLimit = idx == _nextWriteIndex
+          ? allowedConcurrency + 1
+          : allowedConcurrency;
+      if (entry.totalInFlight >= slotLimit) {
         break;
       }
 
