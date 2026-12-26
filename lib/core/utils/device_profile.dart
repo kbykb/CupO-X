@@ -87,6 +87,100 @@ abstract final class CupoDeviceProfile {
     );
   }
 
+  static ({
+    int maxMemoryBytes,
+    int chunkSize,
+    int hotCacheMaxBytes,
+    int hlsCacheMaxBytes,
+    int maxConcurrency,
+    int maxBufferedChunks,
+    int multiMirrorConcurrency,
+    int nonVipConcurrency,
+    int quarkNonVipConcurrency,
+    int quarkNonVipPeakConcurrency,
+  })
+  recommendedProxyMemoryProfile({
+    required bool isDesktop,
+    required bool isAndroid,
+    required bool isAndroidTv,
+    required bool isLowRamDevice,
+    required int? totalRamMb,
+  }) {
+    const mb = 1024 * 1024;
+    if (isDesktop) {
+      return (
+        maxMemoryBytes: 64 * mb,
+        chunkSize: 4 * mb,
+        hotCacheMaxBytes: 24 * mb,
+        hlsCacheMaxBytes: 24 * mb,
+        maxConcurrency: 8,
+        maxBufferedChunks: 24,
+        multiMirrorConcurrency: 16,
+        nonVipConcurrency: 24,
+        quarkNonVipConcurrency: 32,
+        quarkNonVipPeakConcurrency: 16,
+      );
+    }
+    final highRamAndroid =
+        isAndroid && !isLowRamDevice && totalRamMb != null && totalRamMb > 3072;
+    if (highRamAndroid && !isAndroidTv) {
+      return (
+        maxMemoryBytes: 64 * mb,
+        chunkSize: 2 * mb,
+        hotCacheMaxBytes: 16 * mb,
+        hlsCacheMaxBytes: 16 * mb,
+        maxConcurrency: 8,
+        maxBufferedChunks: 24,
+        multiMirrorConcurrency: 16,
+        nonVipConcurrency: 16,
+        quarkNonVipConcurrency: 24,
+        quarkNonVipPeakConcurrency: 16,
+      );
+    }
+    if (highRamAndroid && isAndroidTv) {
+      return (
+        maxMemoryBytes: 32 * mb,
+        chunkSize: 2 * mb,
+        hotCacheMaxBytes: 8 * mb,
+        hlsCacheMaxBytes: 8 * mb,
+        maxConcurrency: 8,
+        maxBufferedChunks: 16,
+        multiMirrorConcurrency: 16,
+        nonVipConcurrency: 8,
+        quarkNonVipConcurrency: 10,
+        quarkNonVipPeakConcurrency: 8,
+      );
+    }
+    if (isLowRamDevice ||
+        (totalRamMb != null && totalRamMb <= 2560) ||
+        isAndroidTv) {
+      return (
+        maxMemoryBytes: 20 * mb,
+        chunkSize: 2 * mb,
+        hotCacheMaxBytes: 4 * mb,
+        hlsCacheMaxBytes: 6 * mb,
+        maxConcurrency: 6,
+        maxBufferedChunks: 12,
+        multiMirrorConcurrency: 8,
+        nonVipConcurrency: 8,
+        quarkNonVipConcurrency: 10,
+        quarkNonVipPeakConcurrency: 8,
+      );
+    }
+    return (
+      maxMemoryBytes: 32 * mb,
+      chunkSize: 2 * mb,
+      hotCacheMaxBytes: 16 * mb,
+      hlsCacheMaxBytes: 16 * mb,
+      maxConcurrency: 8,
+      maxBufferedChunks: 24,
+      multiMirrorConcurrency: 16,
+      nonVipConcurrency: 16,
+      quarkNonVipConcurrency: 24,
+      quarkNonVipPeakConcurrency: 16,
+    );
+  }
+
   static Future<void> trimIdleContexts() async {
     if (kIsWeb || !Platform.isAndroid) return;
     try {

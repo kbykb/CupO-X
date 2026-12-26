@@ -263,6 +263,7 @@ class _PlayerPageState extends State<PlayerPage> {
   int _proxyActiveWorkers = 0;
   int _proxyEffectiveWorkers = 0;
   int _proxyMaxWorkers = 0;
+  int _proxyBufferedBytes = 0;
   final AccountThrottleAutoSwitchGuard _throttleGuard =
       AccountThrottleAutoSwitchGuard();
   bool _hasAutoSwitchedThrottledStream = false;
@@ -392,6 +393,10 @@ class _PlayerPageState extends State<PlayerPage> {
         player,
         configuration: VideoControllerConfiguration(
           enableHardwareAcceleration: storage.hardwareDecode,
+          hwdec: MpvNativeConfig.preferredHwdec(
+            hardwareDecode: storage.hardwareDecode,
+            isAndroid: !kIsWeb && Platform.isAndroid,
+          ),
         ),
       );
       _mpvTuningFuture = _configureNativeMpv(
@@ -435,6 +440,7 @@ class _PlayerPageState extends State<PlayerPage> {
       demuxerBackBytes: _mpvBuffers.demuxerBackBytes,
       streamBufferBytes: _mpvBuffers.streamBufferBytes,
       hardwareDecode: hardwareDecode,
+      isAndroid: !kIsWeb && Platform.isAndroid,
       aspectOverride: spec.mpvAspectOverride,
       keepAspect: spec.mpvKeepAspect,
       panscan: spec.mpvPanscan,
@@ -509,15 +515,17 @@ class _PlayerPageState extends State<PlayerPage> {
     final nextMax = stats.maxConcurrency;
     final workersChanged = nextActive != _proxyActiveWorkers ||
         nextEffective != _proxyEffectiveWorkers ||
-        nextMax != _proxyMaxWorkers;
+        nextMax != _proxyMaxWorkers ||
+        stats.bufferedBytes != _proxyBufferedBytes;
     final shouldRefreshUi = _isBuffering || _showOsd;
+    _proxyActiveWorkers = nextActive;
+    _proxyEffectiveWorkers = nextEffective;
+    _proxyMaxWorkers = nextMax;
+    _proxyBufferedBytes = stats.bufferedBytes;
     if ((shouldRefreshUi &&
             ((nextSpeed - _proxySpeedBps).abs() >= 1024 || workersChanged)) ||
         (nextSpeed == 0 && _proxySpeedBps != 0)) {
       _proxySpeedBps = nextSpeed;
-      _proxyActiveWorkers = nextActive;
-      _proxyEffectiveWorkers = nextEffective;
-      _proxyMaxWorkers = nextMax;
       _publishBufferStatus();
     }
 
@@ -606,6 +614,7 @@ class _PlayerPageState extends State<PlayerPage> {
     _proxyActiveWorkers = 0;
     _proxyEffectiveWorkers = 0;
     _proxyMaxWorkers = 0;
+    _proxyBufferedBytes = 0;
     _throttleGuard.reset();
     if (notify) _publishBufferStatus();
     _doviContainer = null;
@@ -1494,7 +1503,7 @@ class _PlayerPageState extends State<PlayerPage> {
     if (widget.isLiveMode || _castDevice != null) return;
 
     final seq = _loadSeq;
-    final requireProfile5 = CupoDeviceProfile.isConstrainedTvOrLowMem &&
+    final requireProfile5 = !kIsWeb && Platform.isAndroid &&
         _doviPref == DoviEnginePreference.auto;
     final targetEngine = requireProfile5 && _doviContainerProfile != 5
         ? ActiveDoviEngine.none
@@ -1561,7 +1570,10 @@ class _PlayerPageState extends State<PlayerPage> {
           await _setMpvProperty(
             platform,
             'hwdec',
-            storage.hardwareDecode ? 'auto-safe' : 'no',
+            MpvNativeConfig.preferredHwdec(
+              hardwareDecode: storage.hardwareDecode,
+              isAndroid: true,
+            ),
           );
           if (_isDisposing || !mounted) return;
         }
@@ -4337,41 +4349,25 @@ class _PlayerPageState extends State<PlayerPage> {
     return parts.join(' · ');
   }
 
-  String get _proxyWorkerBadge {
-    final maxW = _proxyMaxWorkers;
-    if (maxW <= 0) return '并发加速';
-    final active = _proxyActiveWorkers.clamp(0, maxW);
-    final eff = _proxyEffectiveWorkers > 0 ? _proxyEffectiveWorkers : maxW;
-    if (active > 0) {
-      return '$active/$maxW路加速';
-    }
-    return '$eff/$maxW路加速';
-  }
 
   String get _topTelemetryLabel {
-    final speed = _formatSpeed(_proxySpeedBps);
-    if (_isResolving) return '解析中';
-    if (_isBuffering) {
-      if (speed.isNotEmpty) {
-        return _isProxyAccelerated
-            ? '缓冲中 · $_proxyWorkerBadge · $speed'
-            : '缓冲中 · $speed';
-      }
-      if (_bufferingPercent > 0 && _bufferingPercent < 99.5) {
-        return '缓冲中 ${_bufferingPercent.round()}%';
-      }
-      return '缓冲中...';
-    }
-    if (_isProxyAccelerated && speed.isNotEmpty) {
-      return '$_proxyWorkerBadge · $speed';
-    }
-    if (!widget.isLiveMode && _duration.inMilliseconds > 0) {
-      final aheadSec = (_bufferedPosition - _position).inSeconds;
-      if (aheadSec >= 3) {
-        return '已缓冲 +${aheadSec}s';
-      }
-    }
-    return '';
+    final aheadSec = !widget.isLiveMode
+        ? (_bufferedPosition - _position).inSeconds
+        : 0;
+    return ProxyTelemetryBadge.formatTopLabel(
+      isResolving: _isResolving,
+      isBuffering: _isBuffering,
+      bufferingPercent: _bufferingPercent,
+      isProxyAccelerated: _isProxyAccelerated,
+      activeWorkers: _proxyActiveWorkers,
+      effectiveWorkers: _proxyEffectiveWorkers,
+      maxWorkers: _proxyMaxWorkers,
+      proxyBufferedBytes: _proxyBufferedBytes,
+      proxyMaxMemoryBytes: widget.sourceManager.panResolver.streamProxy.maxMemoryBytes,
+      speedBps: _proxySpeedBps,
+      bufferedAheadSeconds: aheadSec,
+      isLiveMode: widget.isLiveMode,
+    );
   }
 
   void _syncVideoViewAspectParameters(PlayerAspectSpec spec) {

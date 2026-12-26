@@ -55,20 +55,27 @@ Future<void> main() async {
     storage: storage,
     httpClient: httpClient,
   );
-  final streamProxy = constrained
-      ? LocalStreamProxy(
-          dohResolver: httpClient.dohResolver,
-          maxMemoryBytes: 14 * 1024 * 1024,
-          hotCacheMaxBytes: 4 * 1024 * 1024,
-          hlsCacheMaxBytes: 6 * 1024 * 1024,
-          maxConcurrency: 6,
-          multiMirrorConcurrency: 8,
-          nonVipConcurrency: 8,
-          quarkNonVipConcurrency: 10,
-          quarkNonVipPeakConcurrency: 8,
-          maxBufferedChunks: 12,
-        )
-      : LocalStreamProxy(dohResolver: httpClient.dohResolver);
+  final proxyProfile = CupoDeviceProfile.recommendedProxyMemoryProfile(
+    isDesktop: !kIsWeb &&
+        (Platform.isMacOS || Platform.isWindows || Platform.isLinux),
+    isAndroid: !kIsWeb && Platform.isAndroid,
+    isAndroidTv: CupoDeviceProfile.isAndroidTvNative,
+    isLowRamDevice: CupoDeviceProfile.isLowRamDevice,
+    totalRamMb: CupoDeviceProfile.totalRamMb,
+  );
+  final streamProxy = LocalStreamProxy(
+    dohResolver: httpClient.dohResolver,
+    maxMemoryBytes: proxyProfile.maxMemoryBytes,
+    chunkSize: null,
+    hotCacheMaxBytes: proxyProfile.hotCacheMaxBytes,
+    hlsCacheMaxBytes: proxyProfile.hlsCacheMaxBytes,
+    maxConcurrency: null,
+    maxBufferedChunks: null,
+    multiMirrorConcurrency: proxyProfile.multiMirrorConcurrency,
+    nonVipConcurrency: proxyProfile.nonVipConcurrency,
+    quarkNonVipConcurrency: proxyProfile.quarkNonVipConcurrency,
+    quarkNonVipPeakConcurrency: proxyProfile.quarkNonVipPeakConcurrency,
+  );
   final panResolver = PanResolver(
     storage: storage,
     httpClient: httpClient,

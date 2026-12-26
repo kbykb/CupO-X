@@ -182,12 +182,18 @@ abstract final class MpvNativeConfig {
       'http_persistent=0,max_reload=5,'
       'protocol_whitelist=[file,http,https,tcp,tls,crypto,data,udp,rtp]';
 
+  static String preferredHwdec({required bool hardwareDecode, required bool isAndroid}) {
+    if (!hardwareDecode) return 'no';
+    return isAndroid ? 'mediacodec,mediacodec-copy' : 'auto-safe';
+  }
+
   static Map<String, String> buildProperties({
     required int cacheSecs,
     required int demuxerMaxBytes,
     required int demuxerBackBytes,
     required int streamBufferBytes,
     required bool hardwareDecode,
+    bool isAndroid = false,
     required String aspectOverride,
     required String keepAspect,
     required String panscan,
@@ -205,7 +211,7 @@ abstract final class MpvNativeConfig {
     'load-unsafe-playlists': 'yes',
     'stream-lavf-o': defaultStreamLavfOptions,
     'demuxer-lavf-o': defaultDemuxerLavfOptions,
-    'hwdec': hardwareDecode ? 'auto-safe' : 'no',
+    'hwdec': preferredHwdec(hardwareDecode: hardwareDecode, isAndroid: isAndroid),
     'hr-seek': 'no',
     'video-aspect-override': aspectOverride,
     'keepaspect': keepAspect,
@@ -216,6 +222,13 @@ abstract final class MpvNativeConfig {
     'audio-channels': audioChannels == 'stereo' ? 'stereo' : 'auto-safe',
     'sub-scale': subtitleScale.clamp(0.75, 1.5).toStringAsFixed(2),
     'sub-pos': subtitlePos.clamp(70, 100).toString(),
+    if (isAndroid) ...{
+      'scale': 'bilinear',
+      'dscale': 'bilinear',
+      'cscale': 'bilinear',
+      'dither-depth': 'no',
+      'framedrop': 'vo',
+    },
   };
 
   static Future<void> applyProperties(
@@ -668,5 +681,54 @@ class MpvStreamErrorSelfHealState {
       return true;
     }
     return false;
+  }
+}
+
+abstract final class ProxyTelemetryBadge {
+  static String formatTopLabel({
+    required bool isResolving,
+    required bool isBuffering,
+    required double bufferingPercent,
+    required bool isProxyAccelerated,
+    required int activeWorkers,
+    required int effectiveWorkers,
+    required int maxWorkers,
+    required int proxyBufferedBytes,
+    required int proxyMaxMemoryBytes,
+    required double speedBps,
+    required int bufferedAheadSeconds,
+    required bool isLiveMode,
+  }) {
+    if (isResolving) return '解析中';
+    final speed = speedBps >= 1024
+        ? (speedBps >= 1024 * 1024
+            ? '${(speedBps / (1024 * 1024)).toStringAsFixed(1)} MB/s'
+            : '${(speedBps / 1024).toStringAsFixed(0)} KB/s')
+        : '';
+    final saturated = !isBuffering && isProxyAccelerated &&
+        effectiveWorkers >= 4 && activeWorkers <= 1 &&
+        (bufferedAheadSeconds >= 8 || (proxyMaxMemoryBytes > 0 &&
+            proxyBufferedBytes * 100 >= proxyMaxMemoryBytes * 70));
+    if (saturated) {
+      return bufferedAheadSeconds >= 3
+          ? '已缓冲 +${bufferedAheadSeconds}s'
+          : '缓冲已满';
+    }
+    final active = maxWorkers > 0 ? activeWorkers.clamp(0, maxWorkers) : activeWorkers;
+    final effective = effectiveWorkers > 0 ? effectiveWorkers : maxWorkers;
+    final worker = maxWorkers > 0
+        ? '${active > 0 ? active : effective}/$maxWorkers路加速'
+        : '并发加速';
+    if (isBuffering) {
+      if (speed.isNotEmpty) return isProxyAccelerated ? '缓冲中 · $worker · $speed' : '缓冲中 · $speed';
+      return bufferingPercent > 0 && bufferingPercent < 99.5
+          ? '缓冲中 ${bufferingPercent.round()}%'
+          : '缓冲中...';
+    }
+    if (isProxyAccelerated && (activeWorkers > 0 || speed.isNotEmpty)) {
+      return speed.isNotEmpty ? '$worker · $speed' : worker;
+    }
+    if (!isLiveMode && bufferedAheadSeconds >= 3) return '已缓冲 +${bufferedAheadSeconds}s';
+    return '';
   }
 }
